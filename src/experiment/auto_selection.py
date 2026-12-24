@@ -1,14 +1,15 @@
-"""Automatic experiment selection across polynomial regression experiments."""
+"""Automatic selection of polynomial models using held-out predictions."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 import warnings
 
 import numpy as np
-from sklearn.model_selection import ParameterGrid
 from sklearn.exceptions import ConvergenceWarning
+from sklearn.model_selection import KFold, ParameterGrid
 
 from src.experiment.common import (
     DEFAULT_DEGREE_CANDIDATES,
@@ -16,97 +17,165 @@ from src.experiment.common import (
     is_better_candidate,
     load_csv_dataset,
     mean_squared_error,
-    train_validation_split,
+    train_validation_indices,
+    validate_degree_alpha,
 )
 from src.experiment.evaluation import extract_polynomial_coefficients
 from src.experiment.methods import FITTERS, PARAMETER_GRIDS
 
 
-def find_best_regularized_polynomial_from_csv(
-    csv_path: str | Path,
-    target_column: str = "y",
-) -> dict[str, Any]:
-    """Choose among seven polynomial methods using the named CSV target column."""
-    x_values, y_values, feature_columns = load_csv_dataset(
-        csv_path=csv_path, target_column=target_column,
-    )
-    x_train, x_validation, y_train, y_validation = train_validation_split(
-        x_values=x_values,
-        y_values=y_values,
-    )
+def _settings(
+    methods: Iterable[str] | None, degrees: Iterable[int] | None,
+) -> Iterator[dict[str, Any]]:
+    """Validate the requested search space before fitting any model."""
+    if methods is None:
+        methods = FITTERS.keys()
+    if degrees is None:
+        degrees = DEFAULT_DEGREE_CANDIDATES
+    if isinstance(methods, str) or not isinstance(methods, Iterable):
+        raise ValueError("methods must be a sequence of method names.")
+    if isinstance(degrees, (str, bytes)) or not isinstance(degrees, Iterable):
+        raise ValueError("degrees must be a sequence of positive integers.")
+    names = list(methods)
+    orders = list(degrees)
+    if not names or any(not isinstance(name, str) or name not in FITTERS for name in names):
+        raise ValueError(f"Select one or more methods from {', '.join(FITTERS)}.")
+    if not orders:
+        raise ValueError("degrees must contain at least one degree.")
+    for degree in orders:
+        validate_degree_alpha(degree, 0.0)
 
-    best_candidate: dict[str, Any] | None = None
-    candidate_results: list[dict[str, Any]] = []
-    failed_candidates: list[dict[str, Any]] = []
-
-    for regularization, fit_function in FITTERS.items():
-        for degree in DEFAULT_DEGREE_CANDIDATES:
-            for parameters in ParameterGrid(PARAMETER_GRIDS[regularization]):
-                try:
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("error", ConvergenceWarning)
-                        model, polynomial_features, _ = fit_function(
-                            x_train, y_train, feature_columns, degree, **parameters,
-                        )
-                except ConvergenceWarning as error:
-                    failed_candidates.append({
-                        "regularization": regularization, "degree": degree,
-                        "parameters": parameters, "reason": str(error),
-                    })
-                    continue
-                validation_predictions = model.predict(
-                    polynomial_features.transform(x_validation)
-                )
-                candidate = {
-                    "regularization": regularization,
+    unique_degrees = sorted(set(orders))
+    for name in dict.fromkeys(names):
+        for degree in unique_degrees:
+            for parameters in ParameterGrid(PARAMETER_GRIDS[name]):
+                yield {
+                    "regularization": name,
                     "degree": degree,
                     "alpha": parameters.get("alpha"),
                     "parameters": parameters,
-                    "validation_mse": mean_squared_error(
-                        y_true=y_validation,
-                        y_predicted=validation_predictions,
-                    ),
                 }
-                if not np.isfinite(candidate["validation_mse"]):
-                    failed_candidates.append({**candidate, "reason": "Non-finite MSE"})
-                    continue
-                candidate_results.append(candidate)
-                if is_better_candidate(candidate, best_candidate):
-                    best_candidate = candidate
 
-    if best_candidate is None:
-        raise ValueError("No regression candidates were evaluated.")
 
-    final_fit_function = FITTERS[str(best_candidate["regularization"])]
-    final_model, final_features, final_feature_names = final_fit_function(
-        x_values,
-        y_values,
-        feature_columns,
-        int(best_candidate["degree"]),
-        **best_candidate["parameters"],
-    )
-    polynomial = format_polynomial(
-        intercept=float(final_model.intercept_),
-        feature_names=final_feature_names,
-        coefficients=final_model.coef_,
-    )
+def _score_candidate(
+    candidate: dict[str, Any],
+    x: np.ndarray,
+    y: np.ndarray,
+    columns: list[str],
+    splits: Iterable[tuple[np.ndarray, np.ndarray]],
+) -> tuple[dict[str, Any], np.ndarray | None]:
+    """Score all folds or exclude the entire candidate on the first failure."""
+    name = candidate["regularization"]
+    predictions = np.full_like(y, np.nan)
+    scores = []
+    for fold, (train, valid) in enumerate(splits, start=1):
+        if name == "ard" and len(train) < 2:
+            return {"fold": fold, "reason": "ARD requires at least two training rows."}, None
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", ConvergenceWarning)
+                model, features, _ = FITTERS[name](
+                    x[train], y[train], columns, candidate["degree"], **candidate["parameters"],
+                )
+        except ConvergenceWarning as error:
+            return {"fold": fold, "reason": str(error)}, None
+        predictions[valid] = model.predict(features.transform(x[valid]))
+        mse = mean_squared_error(y[valid], predictions[valid])
+        if not np.isfinite(mse):
+            return {"fold": fold, "reason": "Non-finite MSE", "validation_mse": mse}, None
+        scores.append(mse)
 
-    sorted_candidates = sorted(
-        candidate_results,
-        key=lambda candidate: (
-            float(candidate["validation_mse"]),
-            int(candidate["degree"]),
-            float(candidate["alpha"] or 0.0),
-            str(candidate["regularization"]),
-        ),
-    )
+    # In K-fold validation every row is predicted once. Pool residuals so a
+    # smaller last fold does not give its individual observations more weight.
+    pooled_mse = scores[0] if len(scores) == 1 else mean_squared_error(y, predictions)
+    return {"fold_mse": scores, "validation_mse": pooled_mse}, predictions
 
+
+def find_best_regularized_polynomial_from_csv(
+    csv_path: str | Path,
+    target_column: str = "y",
+    *,
+    cv_folds: int | None = None,
+    random_state: int = 42,
+    degrees: Iterable[int] | None = None,
+    methods: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """Select a model by holdout or shuffled K-fold MSE and refit it on all rows.
+
+    By default, use the original 25% holdout, all methods and degrees 1 to 8.
+    Set cv_folds to an integer from 2 through the number of observations for
+    out-of-fold predictions. Validation row numbers start at zero, folds at one.
+    """
+    x, y, columns = load_csv_dataset(csv_path, target_column)
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError("Automatic selection requires finite features and targets.")
+    if type(random_state) is not int or not 0 <= random_state < 2**32:
+        raise ValueError("random_state must be an integer between 0 and 2**32 - 1.")
+
+    fold_ids = np.zeros(len(y), dtype=int)
+    if cv_folds is None:
+        holdout = train_validation_indices(len(y), random_state=random_state)
+        fold_ids[holdout[1]] = 1
+    else:
+        if type(cv_folds) is not int or not 2 <= cv_folds <= len(y):
+            raise ValueError("cv_folds must be an integer between 2 and the number of rows.")
+        splitter = KFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
+        for number, (_, valid) in enumerate(splitter.split(x), start=1):
+            fold_ids[valid] = number
+
+    rows = np.flatnonzero(fold_ids)
+    # Scale the near-perfect-fit tolerance with the target units. Taking the
+    # difference after scaling avoids overflow for large opposite endpoints.
+    targets = y[rows]
+    resolution = 1e-12 * float(targets.max()) - 1e-12 * float(targets.min())
+    tolerance = resolution * resolution
+    best = None
+    candidates = []
+    failed = []
+    for candidate in _settings(methods, degrees):
+        # An integer seed repeats the same split without storing K training arrays.
+        splits = [holdout] if cv_folds is None else splitter.split(x)
+        score, predictions = _score_candidate(candidate, x, y, columns, splits)
+        candidate.update(score)
+        if predictions is None:
+            failed.append(candidate)
+            continue
+        candidates.append(candidate)
+        if is_better_candidate(candidate, best, tolerance):
+            best = candidate
+            best_predictions = predictions[rows]
+
+    if best is None:
+        reason = failed[0]["reason"] if failed else "Empty parameter grid."
+        raise ValueError(f"No valid regression candidates. {reason}")
+
+    fit = FITTERS[best["regularization"]]
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            model, features, names = fit(x, y, columns, best["degree"], **best["parameters"])
+    except ConvergenceWarning as error:
+        raise ValueError(
+            f"Selected model did not converge on the full dataset: {error}"
+        ) from error
+
+    candidates.sort(key=lambda c: (
+        c["validation_mse"], c["degree"], c["alpha"] or 0.0, c["regularization"],
+    ))
     return {
         "best": {
-            **best_candidate,
-            "polynomial": polynomial,
-            "coefficients": extract_polynomial_coefficients(final_model, final_features),
+            **best,
+            "polynomial": format_polynomial(float(model.intercept_), names, model.coef_),
+            "coefficients": extract_polynomial_coefficients(model, features),
         },
-        "candidates": sorted_candidates,
-        "failed_candidates": failed_candidates,
+        "candidates": candidates,
+        "failed_candidates": failed,
+        "validation": {
+            "strategy": "holdout" if cv_folds is None else "kfold",
+            "random_state": random_state,
+            "row_indices": rows.tolist(),
+            "fold_ids": fold_ids[rows].tolist(),
+            "observed": targets.tolist(),
+            "predicted": best_predictions.tolist(),
+        },
     }

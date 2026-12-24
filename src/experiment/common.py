@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from math import isclose
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +86,24 @@ def format_feature_name(feature_name: str) -> str:
     return feature_name.replace(" ", "*")
 
 
+def train_validation_indices(
+    n_samples: int,
+    validation_fraction: float = 0.25,
+    random_state: int = 42,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the shuffled training and validation row numbers for a holdout."""
+    if n_samples < 2:
+        raise ValueError("CSV file must include at least two data rows.")
+    if not 0 < validation_fraction < 1:
+        raise ValueError("validation_fraction must be between 0 and 1.")
+
+    rng = np.random.default_rng(random_state)
+    row_indices = rng.permutation(n_samples)
+    validation_size = max(1, int(round(n_samples * validation_fraction)))
+    validation_size = min(validation_size, n_samples - 1)
+    return row_indices[validation_size:], row_indices[:validation_size]
+
+
 def train_validation_split(
     x_values: np.ndarray,
     y_values: np.ndarray,
@@ -92,19 +111,9 @@ def train_validation_split(
     random_state: int = 42,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Split a dataset into deterministic training and validation subsets."""
-    if x_values.shape[0] < 2:
-        raise ValueError("CSV file must include at least two data rows.")
-    if not 0 < validation_fraction < 1:
-        raise ValueError("validation_fraction must be between 0 and 1.")
-
-    rng = np.random.default_rng(random_state)
-    row_indices = rng.permutation(x_values.shape[0])
-    validation_size = max(1, int(round(x_values.shape[0] * validation_fraction)))
-    validation_size = min(validation_size, x_values.shape[0] - 1)
-
-    validation_indices = row_indices[:validation_size]
-    train_indices = row_indices[validation_size:]
-
+    train_indices, validation_indices = train_validation_indices(
+        len(x_values), validation_fraction, random_state,
+    )
     return (
         x_values[train_indices],
         x_values[validation_indices],
@@ -158,18 +167,16 @@ def mean_squared_error(y_true: np.ndarray, y_predicted: np.ndarray) -> float:
 def is_better_candidate(
     candidate: dict[str, Any],
     best: dict[str, Any] | None,
-    tolerance: float = 1e-12,
+    tolerance: float = 0.0,
 ) -> bool:
-    """Return whether a candidate is better than the current best result."""
+    """Break relative MSE ties by simplicity, allowing a data-scaled noise floor."""
     if best is None:
         return True
 
     candidate_mse = float(candidate["validation_mse"])
     best_mse = float(best["validation_mse"])
-    if candidate_mse < best_mse - tolerance:
-        return True
-    if abs(candidate_mse - best_mse) > tolerance:
-        return False
+    if not isclose(candidate_mse, best_mse, rel_tol=1e-12, abs_tol=tolerance):
+        return candidate_mse < best_mse
 
     return (
         int(candidate["degree"]),
@@ -186,14 +193,17 @@ def format_polynomial(
     intercept: float,
     feature_names: list[str],
     coefficients: np.ndarray,
-    zero_tolerance: float = 1e-10,
+    zero_tolerance: float | None = None,
 ) -> str:
-    """Format fitted polynomial coefficients as a readable equation."""
+    """Format an equation, reducing the default cutoff for small coefficients."""
+    if zero_tolerance is None:
+        largest = max(abs(intercept), max(map(abs, coefficients), default=0.0))
+        zero_tolerance = 1e-10 * min(1.0, largest)
     intercept = 0.0 if abs(intercept) < zero_tolerance else intercept
     polynomial = f"y = {intercept:.6g}"
 
     for feature_name, coefficient in zip(feature_names, coefficients):
-        if abs(coefficient) < zero_tolerance:
+        if coefficient == 0 or abs(coefficient) < zero_tolerance:
             continue
 
         sign = "+" if coefficient >= 0 else "-"

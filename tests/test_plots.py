@@ -14,6 +14,7 @@ from src.plots import (
     plot_best_validation_mse_by_degree,
     plot_metric_comparison,
     plot_model_predictions,
+    plot_validation_diagnostics,
 )
 
 
@@ -71,3 +72,32 @@ def test_plot_helpers_reject_empty_inputs() -> None:
 
     with pytest.raises(ValueError, match="candidates"):
         plot_best_validation_mse_by_degree([])
+
+
+@pytest.mark.parametrize("strategy,fold_ids", [("holdout", [1, 1]), ("kfold", [2, 1])])
+def test_validation_diagnostics_use_held_out_pairs(strategy, fold_ids):
+    """Keep each target paired with its prediction and show signed errors."""
+    results = {
+        "best": {"regularization": "l2", "degree": 2, "validation_mse": 2.5},
+        "validation": {
+            "strategy": strategy, "fold_ids": fold_ids, "row_indices": [1, 0],
+            "observed": [5, 1], "predicted": [3, 2],
+        },
+    }
+    fig = plot_validation_diagnostics(results)
+    agreement, residuals = fig.axes
+    np.testing.assert_allclose(agreement.collections[0].get_offsets(), [[3, 5], [2, 1]])
+    np.testing.assert_allclose(residuals.collections[0].get_offsets(), [[3, 2], [2, -1]])
+    np.testing.assert_allclose(agreement.get_xlim(), agreement.get_ylim())
+    np.testing.assert_allclose(agreement.lines[0].get_xdata(), agreement.lines[0].get_ydata())
+    np.testing.assert_allclose(residuals.lines[0].get_ydata(), 0)
+    plt.close(fig)
+
+
+def test_validation_diagnostics_reject_unpaired_rows():
+    """A column vector must not broadcast into a matrix of residuals."""
+    with pytest.raises(ValueError, match="1D"):
+        plot_validation_diagnostics({
+            "best": {},
+            "validation": {"observed": [[1], [2]], "predicted": [1, 2]},
+        })

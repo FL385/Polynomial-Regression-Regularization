@@ -84,9 +84,14 @@ def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
         raise ValueError("config must include csv_path.")
     if "true_coefficients" in config and "x_evaluation" not in config:
         raise ValueError("x_evaluation is required when true_coefficients is provided.")
+    search_options = {
+        key: config[key] for key in ("cv_folds", "random_state", "degrees", "methods")
+        if key in config
+    }
     if "degree" not in config:
         results = find_best_regularized_polynomial_from_csv(
             config["csv_path"], target_column=str(config.get("target_column", "y")),
+            **search_options,
         )
         if "true_coefficients" in config:
             results["best"]["deviation"] = compare_polynomials(
@@ -94,6 +99,9 @@ def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
                 config["x_evaluation"],
             )
         return results
+
+    if search_options:
+        raise ValueError("Use degrees=[degree] instead of degree for automatic search options.")
 
     results = {
         "degree": config["degree"],
@@ -137,8 +145,18 @@ def summarize_results(results: dict[str, Any]) -> str:
     """Create a short text summary of experiment results."""
     best = results.get("best")
     if isinstance(best, dict):
+        validation = results.get("validation")
+        details = []
+        if validation:
+            count = len(validation["observed"])
+            folds = best["fold_mse"]
+            strategy = "Holdout" if len(folds) == 1 else f"{len(folds)}-fold cross-validation"
+            details.append(f"{strategy} ({count} validation rows, seed {validation['random_state']})")
+            if len(folds) > 1:
+                details.append("Fold MSE: " + ", ".join(f"{mse:.6g}" for mse in folds))
         return "\n".join(
             [
+                *details,
                 f"Best regularization: {best.get('regularization')}",
                 f"Best degree: {best.get('degree')}",
                 f"Best alpha: {best.get('alpha')}",

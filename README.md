@@ -3,7 +3,7 @@
 This project is a beginner-friendly demonstration of overfitting and
 regularization with polynomial regression.
 
-It will compare:
+It compares:
 
 - Unregularized polynomial regression
 - Ridge regression
@@ -43,12 +43,12 @@ Polynomial-Regression-Regularization/
 └── tests/
 ```
 
-## Planned Workflow
+## Workflow
 
 1. Generate a synthetic regression dataset.
 2. Fit polynomial regression models with different degrees.
-3. Compare unregularized, Ridge, and Lasso models.
-4. Visualize how regularization changes model behavior.
+3. Select a model using a holdout or shuffled K-fold cross-validation.
+4. Examine held-out residuals and compare the final fit with known ground truth.
 
 ## Data Generation
 
@@ -207,7 +207,7 @@ y = 1.02 + 1.98*x1 - 0.49*x2^2
 
 The regression degree must be a positive integer; floats, booleans, and strings
 are rejected rather than converted to a different model setting.
-The regression degree must be provided because polynomial regression first
+For a fixed-degree comparison, supply a degree because polynomial regression first
 expands the input features up to a chosen maximum degree. L1 and L2
 regularization shrink or remove coefficients after that feature expansion; they
 do not decide the maximum degree by themselves.
@@ -250,9 +250,12 @@ and ARD do not use the same alpha parameter as Ridge/Lasso, so their result
 non-finite validation MSE are excluded and recorded in `failed_candidates`.
 Validation MSE is computed using scaled residuals so a finite result is not
 discarded due to intermediate sum-of-squares overflow.
-The selected model
-is the one with the lowest validation MSE. If two models are effectively tied,
-the simpler lower-degree model is preferred. All methods fit polynomial terms
+The search minimizes validation MSE and prefers a lower degree for numerical
+ties. For validation targets spanning a range $R$, the relative tolerance is
+$10^{-12}$ and the absolute tolerance is $(10^{-12}R)^2$. This keeps a change
+of units from turning distinct small errors into a tie. The default equation
+display also lowers its cutoff when all coefficients are small.
+All methods fit polynomial terms
 scaled to unit standard deviation using only their training rows. Coefficients
 and Bayesian covariance matrices are then restored to the original variable
 units for predictions, equation output, and ground-truth evaluation. This
@@ -278,6 +281,67 @@ The returned alpha fields and text summary report the value actually used.
 The defaults are alpha `0.01` and ratio `0.5` for Elastic Net, alpha `0.0001`
 and epsilon `1.35` for Huber, and threshold `10000` for ARD. Degree-free
 automatic selection always uses the built-in search grids.
+
+## Cross-validation and prediction diagnostics
+
+Try all seven methods on a noisy quadratic with an interaction. The example
+uses 121 rows so that the five folds have different sizes. Run it from the
+repository root after installing the dependencies.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from src.data_generator import generate_polynomial_data, save_dataset_to_csv
+from src.experiments import run_experiment, summarize_results
+from src.plots import plot_validation_diagnostics
+
+truth = {(0, 0): 1.0, (1, 0): 2.0, (1, 1): -0.8, (0, 2): 0.5}
+x, y = generate_polynomial_data(121, coefficients=truth, noise=0.35, random_state=42)
+points = np.random.default_rng(43).uniform(-3, 3, size=(1000, 2))
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "sample.csv"
+    save_dataset_to_csv(x, y, path)
+    results = run_experiment({
+        "csv_path": path, "degrees": [1, 2, 3, 4],
+        "cv_folds": 5, "random_state": 17,
+        "true_coefficients": truth, "x_evaluation": points,
+    })
+
+print(summarize_results(results))
+print("Noiseless RMSE on independent points", results["best"]["deviation"]["function_rmse"])
+fig = plot_validation_diagnostics(results)
+fig.savefig("validation_diagnostics.png", dpi=180)
+```
+
+The left panel compares held-out predictions with observations. On the right,
+a positive residual means the model predicted too low. A curve in the residuals
+can indicate missing terms. Both plots work with any number of input features.
+
+You can also pass the search options directly to
+`find_best_regularized_polynomial_from_csv`. For example, to compare just
+ordinary least squares and Ridge at a single degree, use
+`methods=["none", "l2"], degrees=[2], cv_folds=5`. In `run_experiment`,
+the singular `degree` selects the separate fixed-degree comparison workflow.
+
+- Omit `cv_folds` for the original 25% holdout. Otherwise choose 2 through
+  the sample count. The same shuffled folds are used for every candidate.
+  `random_state` defaults to 42. Scaling and fitting use only the training
+  rows of each fold. Use shuffled folds for independent observations.
+- `best["fold_mse"]` and each candidate's `fold_mse` list the scores in fold
+  order. `validation_mse` pools all held-out residuals, giving each row equal
+  weight even when folds differ in size. A failed fold excludes that setting
+  and records its one-based fold number and reason in `failed_candidates`.
+- `results["validation"]` pairs `observed` and `predicted` in CSV order, with
+  zero-based data `row_indices` and one-based `fold_ids`. K-fold covers every
+  row once. Holdout includes only validation rows.
+- The final polynomial is refitted on all rows. Its coefficients may differ
+  from those fitted within each fold. Because validation guided the search, use
+  separate test data for a final estimate. Here the independent points measure
+  error against the noiseless function after selection.
 
 ## Comparing With the Original Polynomial
 
@@ -362,23 +426,12 @@ fig.savefig("validation_mse_by_degree.png")
 Install the project dependencies:
 
 ```bash
-pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
 Run tests:
 
 ```bash
-pytest
+.venv/bin/python -m pytest
 ```
-
-## Current Status
-
-This repository currently contains the initial project structure and a synthetic
-data generator based on the reference essay. It can also generate random
-polynomial datasets with custom feature counts and coefficients. CSV-based L1
-and L2 polynomial regression helpers are also available alongside an
-unregularized baseline, Elastic Net, Bayesian Ridge, ARD, and Huber, including
-automatic degree and method-specific parameter selection from a CSV file.
-Ground-truth coefficient and function deviations can also be evaluated.
-Basic plotting helpers are available for model
-predictions, metric comparisons, and automatic-search validation curves.

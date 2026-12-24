@@ -145,3 +145,49 @@ def plot_best_validation_mse_by_degree(candidates: list[dict[str, Any]]) -> Any:
     fig.tight_layout()
 
     return fig
+
+
+def plot_validation_diagnostics(results: dict[str, Any]) -> plt.Figure:
+    """Plot observed values and residuals against held-out predictions.
+
+    Pass the full result of automatic model selection. Each prediction comes
+    from a model trained without that row, even for multivariate polynomials.
+    A positive residual means the model underestimated the observed target.
+    """
+    if "validation" not in results or "best" not in results:
+        raise ValueError("Expected automatic selection results with validation data.")
+    validation = results["validation"]
+    observed = np.asarray(validation["observed"], dtype=float)
+    predicted = np.asarray(validation["predicted"], dtype=float)
+    if observed.ndim != 1 or not observed.size or predicted.shape != observed.shape:
+        raise ValueError("Expected matching, non-empty 1D observed and predicted values.")
+    if not np.all(np.isfinite(observed)) or not np.all(np.isfinite(predicted)):
+        raise ValueError("Validation values must be finite.")
+
+    best = results["best"]
+    strategy = "Holdout"
+    if validation["strategy"] == "kfold":
+        strategy = f"{len(set(validation['fold_ids']))}-fold cross-validation"
+    fig, (agreement, residuals) = plt.subplots(1, 2, figsize=(9, 4.5), layout="constrained")
+    fig.suptitle(
+        f"{strategy}  ·  {best['regularization']}  ·  degree {best['degree']}  ·  "
+        f"MSE {best['validation_mse']:.4g}",
+        weight="bold",
+    )
+    for ax in (agreement, residuals):
+        ax.set_xlabel("Predicted value")
+        ax.set_axisbelow(True)
+        ax.grid(alpha=0.2)
+        ax.spines[["top", "right"]].set_visible(False)
+
+    agreement.scatter(predicted, observed, color="#1963a4", alpha=0.7, s=24)
+    # Use the same range on both axes, including when all values are equal.
+    x_limits, y_limits = agreement.get_xlim(), agreement.get_ylim()
+    limits = (min(x_limits[0], y_limits[0]), max(x_limits[1], y_limits[1]))
+    agreement.plot(limits, limits, "--", color="#4b5563", lw=1.2, zorder=0)
+    agreement.set(xlim=limits, ylim=limits, title="Prediction accuracy", ylabel="Observed value")
+
+    residuals.scatter(predicted, observed - predicted, color="#087e73", alpha=0.7, s=24)
+    residuals.axhline(0, linestyle="--", color="#4b5563", lw=1.2, zorder=0)
+    residuals.set(title="Residuals", ylabel="Observed − predicted")
+    return fig
