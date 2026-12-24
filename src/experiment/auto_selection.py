@@ -72,14 +72,14 @@ def _score_candidate(
         if name == "ard" and len(train) < 2:
             return {"fold": fold, "reason": "ARD requires at least two training rows."}, None
         try:
-            with warnings.catch_warnings():
+            with warnings.catch_warnings(), np.errstate(over="raise", invalid="raise"):
                 warnings.simplefilter("error", ConvergenceWarning)
                 model, features, _ = FITTERS[name](
                     x[train], y[train], columns, candidate["degree"], **candidate["parameters"],
                 )
-        except ConvergenceWarning as error:
+                predictions[valid] = model.predict(features.transform(x[valid]))
+        except (ConvergenceWarning, FloatingPointError) as error:
             return {"fold": fold, "reason": str(error)}, None
-        predictions[valid] = model.predict(features.transform(x[valid]))
         mse = mean_squared_error(y[valid], predictions[valid])
         if not np.isfinite(mse):
             return {"fold": fold, "reason": "Non-finite MSE", "validation_mse": mse}, None
@@ -159,13 +159,17 @@ def find_best_regularized_polynomial_from_csv(
             f"Selected model did not converge on the full dataset: {error}"
         ) from error
 
+    # A tiny coefficient can still contribute substantially in the original units.
+    term_scales = np.max(np.abs(features.transform(x)), axis=0)
     candidates.sort(key=lambda c: (
         c["validation_mse"], c["degree"], c["alpha"] or 0.0, c["regularization"],
     ))
     return {
         "best": {
             **best,
-            "polynomial": format_polynomial(float(model.intercept_), names, model.coef_),
+            "polynomial": format_polynomial(
+                float(model.intercept_), names, model.coef_, term_scales=term_scales,
+            ),
             "coefficients": extract_polynomial_coefficients(model, features),
         },
         "candidates": candidates,

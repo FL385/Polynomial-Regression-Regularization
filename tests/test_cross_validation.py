@@ -182,3 +182,42 @@ def test_single_training_row_skips_only_unsupported_method(tmp_path):
     assert result["best"]["regularization"] == "none"
     assert result["validation"]["predicted"] == [4, 1]
     assert {c["regularization"] for c in result["failed_candidates"]} == {"ard"}
+
+
+@pytest.mark.parametrize("cv_folds", [None, 3])
+def test_overflowing_degree_does_not_hide_valid_large_scale_fit(tmp_path, cv_folds):
+    """An eighth power overflows, but the small linear slope matters at this scale."""
+    t = np.linspace(-1, 1, 24)
+    x = np.column_stack([1e40 * t, np.cos(5 * t)])
+    path = tmp_path / "large.csv"
+    save_dataset_to_csv(x, 2 + t - 0.5 * x[:, 1], path)
+
+    result = find_best_regularized_polynomial_from_csv(
+        path, methods=["none"], degrees=[1, 8], cv_folds=cv_folds,
+    )
+    best = result["best"]
+    assert best["degree"] == 1
+    assert best["validation_mse"] < 1e-25
+    assert best["coefficients"][(1, 0)] == pytest.approx(1e-40, rel=1e-12, abs=0)
+    assert "1e-40*x1" in best["polynomial"]
+    assert "0.5*x2" in best["polynomial"]
+    failure, = result["failed_candidates"]
+    assert failure["degree"] == 8
+    assert failure["fold"] == 1
+    assert "overflow" in failure["reason"].lower()
+
+
+def test_power_overflow_only_on_held_out_row(tmp_path):
+    """Validation can encounter a larger input than any training row."""
+    x = np.linspace(-1, 1, 24)
+    held_out = np.random.default_rng(42).permutation(len(x))[0]
+    x[held_out] = 1e40
+    path = tmp_path / "outlier.csv"
+    save_dataset_to_csv(x[:, None], x, path)
+    result = find_best_regularized_polynomial_from_csv(
+        path, methods=["none"], degrees=[8, 1],
+    )
+    assert result["best"]["degree"] == 1
+    failure, = result["failed_candidates"]
+    assert failure["degree"] == 8
+    assert "overflow" in failure["reason"].lower()

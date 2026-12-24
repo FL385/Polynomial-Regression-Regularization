@@ -194,16 +194,19 @@ def format_polynomial(
     feature_names: list[str],
     coefficients: np.ndarray,
     zero_tolerance: float | None = None,
+    *,
+    term_scales: np.ndarray | None = None,
 ) -> str:
-    """Format an equation, reducing the default cutoff for small coefficients."""
+    """Format an equation, optionally accounting for each term's peak magnitude."""
     if zero_tolerance is None:
         largest = max(abs(intercept), max(map(abs, coefficients), default=0.0))
         zero_tolerance = 1e-10 * min(1.0, largest)
     intercept = 0.0 if abs(intercept) < zero_tolerance else intercept
     polynomial = f"y = {intercept:.6g}"
 
-    for feature_name, coefficient in zip(feature_names, coefficients):
-        if coefficient == 0 or abs(coefficient) < zero_tolerance:
+    for index, (feature_name, coefficient) in enumerate(zip(feature_names, coefficients)):
+        scale = 1.0 if term_scales is None else max(1.0, float(term_scales[index]))
+        if coefficient == 0 or abs(coefficient) < zero_tolerance / scale:
             continue
 
         sign = "+" if coefficient >= 0 else "-"

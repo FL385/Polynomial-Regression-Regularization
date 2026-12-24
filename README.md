@@ -246,8 +246,11 @@ methods. Parameter grids are defined in `src/experiment/methods.py`:
 
 `best["parameters"]` contains the selected method's parameters. Bayesian Ridge
 and ARD do not use the same alpha parameter as Ridge/Lasso, so their result
-`alpha` is `None`. Candidates that emit a convergence warning or produce a
-non-finite validation MSE are excluded and recorded in `failed_candidates`.
+`alpha` is `None`. Automatic selection records convergence warnings, floating-point
+overflow during fitting or prediction, and non-finite validation MSE in
+`failed_candidates`. Other candidates remain eligible even if a high power
+of a feature overflows. The selected equation keeps small coefficients when
+their terms contribute appreciably over the observed input range.
 Validation MSE is computed using scaled residuals so a finite result is not
 discarded due to intermediate sum-of-squares overflow.
 The search minimizes validation MSE and prefers a lower degree for numerical
