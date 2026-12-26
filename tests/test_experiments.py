@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from src.data_generator import generate_polynomial_data, save_dataset_to_csv
@@ -12,12 +13,48 @@ from src.experiment.l2_regression import fit_l2_polynomial_from_csv
 from src.experiment.no_regularization import fit_no_regularization_polynomial_from_csv
 from src.experiments import (
     find_best_regularized_polynomial_from_csv,
+    fit_ard_polynomial_from_csv,
+    fit_bayesian_ridge_polynomial_from_csv,
+    fit_elastic_net_polynomial_from_csv,
+    fit_huber_polynomial_from_csv,
     fit_regularized_polynomial_from_csv,
     run_experiment,
     run_l1_l2_regression_from_csv,
     run_regression_comparison_from_csv,
     summarize_results,
 )
+
+
+def test_fixed_degree_equations_keep_small_slopes_on_large_inputs(tmp_path: Path) -> None:
+    """A slope near 1e-12 changes the target by two across this feature range."""
+    t = np.linspace(-1, 1, 48)
+    path = tmp_path / "large_inputs.csv"
+    save_dataset_to_csv(1e12 * t[:, None], 2 + t, path)
+    polynomials = run_experiment({"csv_path": path, "degree": 1})["polynomials"]
+    helpers = {
+        "none": fit_no_regularization_polynomial_from_csv,
+        "l1": fit_l1_polynomial_from_csv,
+        "l2": fit_l2_polynomial_from_csv,
+        "elastic_net": fit_elastic_net_polynomial_from_csv,
+        "bayesian_ridge": fit_bayesian_ridge_polynomial_from_csv,
+        "ard": fit_ard_polynomial_from_csv,
+        "huber": fit_huber_polynomial_from_csv,
+    }
+    for name, fit in helpers.items():
+        equation = fit(path, degree=1)
+        assert "*x1" in equation, name
+        assert polynomials[name] == equation, name
+
+
+def test_generic_csv_equation_keeps_small_interaction_on_large_inputs(tmp_path: Path) -> None:
+    """The product of the features is a million times larger than either feature."""
+    u, v = np.meshgrid([-1, 0, 1], [-1, 0, 1])
+    x = 1e6 * np.column_stack((u.ravel(), v.ravel()))
+    path = tmp_path / "interaction.csv"
+    save_dataset_to_csv(x, 2 + (u * v).ravel(), path)
+
+    equation = fit_regularized_polynomial_from_csv(path, "none", degree=2)
+    assert "+ 1e-12*x1*x2" in equation
 
 
 @pytest.mark.parametrize("degree", [1.9, True, "2", 0, -1])

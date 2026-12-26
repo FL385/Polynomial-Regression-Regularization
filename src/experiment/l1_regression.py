@@ -10,7 +10,7 @@ from sklearn.preprocessing import PolynomialFeatures
 
 from src.experiment.common import (
     fit_polynomial_model,
-    format_polynomial,
+    format_fitted_polynomial,
     load_csv_dataset,
     validate_degree_alpha,
 )
@@ -48,7 +48,7 @@ def fit_l1_polynomial_from_csv(
         csv_path=csv_path,
         target_column=target_column,
     )
-    model, _, feature_names = fit_l1_polynomial(
+    model, features, feature_names = fit_l1_polynomial(
         x_values=x_values,
         y_values=y_values,
         feature_columns=feature_columns,
@@ -56,8 +56,4 @@ def fit_l1_polynomial_from_csv(
         alpha=alpha,
     )
 
-    return format_polynomial(
-        intercept=float(model.intercept_),
-        feature_names=feature_names,
-        coefficients=model.coef_,
-    )
+    return format_fitted_polynomial(model, features, feature_names, x_values)

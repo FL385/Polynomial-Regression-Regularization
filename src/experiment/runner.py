@@ -8,7 +8,7 @@ from typing import Any
 from src.experiment.auto_selection import find_best_regularized_polynomial_from_csv
 from src.experiment.l1_regression import fit_l1_polynomial_from_csv
 from src.experiment.l2_regression import fit_l2_polynomial_from_csv
-from src.experiment.common import load_csv_dataset, format_polynomial
+from src.experiment.common import format_fitted_polynomial, load_csv_dataset
 from src.experiment.evaluation import compare_polynomials, extract_polynomial_coefficients
 from src.experiment.methods import FITTERS
 
@@ -29,10 +29,10 @@ def fit_regularized_polynomial_from_csv(
         x, y, columns = load_csv_dataset(csv_path, target_column)
         if normalized_regularization in {"none", "l1", "l2", "elastic_net", "huber"}:
             parameters = {"alpha": alpha, **parameters}
-        model, _, names = FITTERS[normalized_regularization](
+        model, features, names = FITTERS[normalized_regularization](
             x, y, columns, degree, **parameters,
         )
-        return format_polynomial(float(model.intercept_), names, model.coef_)
+        return format_fitted_polynomial(model, features, names, x)
     raise ValueError(f"regularization must be one of {', '.join(FITTERS)}.")
 
 
@@ -130,8 +130,8 @@ def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
         model, features, names = fitter(
             x_values, y_values, columns, results["degree"], **parameters,
         )
-        results["polynomials"][name] = format_polynomial(
-            float(model.intercept_), names, model.coef_,
+        results["polynomials"][name] = format_fitted_polynomial(
+            model, features, names, x_values,
         )
         if "true_coefficients" in config:
             results["deviations"][name] = compare_polynomials(

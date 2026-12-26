@@ -214,3 +214,17 @@ def format_polynomial(
         polynomial += f" {sign} {abs(coefficient):.6g}*{formatted_name}"
 
     return polynomial
+
+
+def format_fitted_polynomial(
+    model: RegressionModel,
+    features: PolynomialFeatures,
+    feature_names: list[str],
+    x_values: np.ndarray,
+) -> str:
+    """Keep small coefficients when their terms matter on the observed rows."""
+    terms = features.transform(x_values)
+    term_scales = np.maximum(terms.max(axis=0), -terms.min(axis=0))
+    return format_polynomial(
+        float(model.intercept_), feature_names, model.coef_, term_scales=term_scales,
+    )

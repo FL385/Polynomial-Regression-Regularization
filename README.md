@@ -205,6 +205,11 @@ The output is a readable fitted polynomial, such as:
 y = 1.02 + 1.98*x1 - 0.49*x2^2
 ```
 
+Fixed-degree fits and automatic selection use the same display rule. Even a
+small coefficient is shown when its term contributes appreciably on the
+observed rows. For interaction terms, the rule uses the actual products
+of the inputs in each row.
+
 The regression degree must be a positive integer; floats, booleans, and strings
 are rejected rather than converted to a different model setting.
 For a fixed-degree comparison, supply a degree because polynomial regression first
@@ -249,8 +254,7 @@ and ARD do not use the same alpha parameter as Ridge/Lasso, so their result
 `alpha` is `None`. Automatic selection records convergence warnings, floating-point
 overflow during fitting or prediction, and non-finite validation MSE in
 `failed_candidates`. Other candidates remain eligible even if a high power
-of a feature overflows. The selected equation keeps small coefficients when
-their terms contribute appreciably over the observed input range.
+of a feature overflows.
 Validation MSE is computed using scaled residuals so a finite result is not
 discarded due to intermediate sum-of-squares overflow.
 The search minimizes validation MSE and prefers a lower degree for numerical

@@ -13,7 +13,7 @@ from sklearn.model_selection import KFold, ParameterGrid
 
 from src.experiment.common import (
     DEFAULT_DEGREE_CANDIDATES,
-    format_polynomial,
+    format_fitted_polynomial,
     is_better_candidate,
     load_csv_dataset,
     mean_squared_error,
@@ -159,17 +159,13 @@ def find_best_regularized_polynomial_from_csv(
             f"Selected model did not converge on the full dataset: {error}"
         ) from error
 
-    # A tiny coefficient can still contribute substantially in the original units.
-    term_scales = np.max(np.abs(features.transform(x)), axis=0)
     candidates.sort(key=lambda c: (
         c["validation_mse"], c["degree"], c["alpha"] or 0.0, c["regularization"],
     ))
     return {
         "best": {
             **best,
-            "polynomial": format_polynomial(
-                float(model.intercept_), names, model.coef_, term_scales=term_scales,
-            ),
+            "polynomial": format_fitted_polynomial(model, features, names, x),
             "coefficients": extract_polynomial_coefficients(model, features),
         },
         "candidates": candidates,
