@@ -22,6 +22,48 @@ def test_known_errors_include_missing_and_extra_terms():
     assert result["function_max_absolute_error"] == pytest.approx(2)
 
 
+def test_large_shared_intercept_does_not_hide_a_slope_error():
+    fitted = {(0,): 1e16, (1,): 1.0}
+    true = {(0,): 1e16}
+    result = compare_polynomials(fitted, true, np.array([[-1.0], [1.0]]))
+    assert result["function_mse"] == 1.0
+    assert result["function_rmse"] == 1.0
+    assert result["function_mae"] == 1.0
+    assert result["function_max_absolute_error"] == 1.0
+
+
+def test_identical_polynomials_have_zero_error_regardless_of_term_order():
+    fitted = {(0,): 1e16, (1,): 1.0, (2,): -1e16}
+    true = {(0,): 1e16, (2,): -1e16, (1,): 1.0}
+    result = compare_polynomials(fitted, true, np.array([[-1.0], [1.0]]))
+    assert result["function_max_absolute_error"] == 0.0
+
+
+def test_small_term_survives_cancellation_of_large_terms():
+    # At x=1 the fitted terms cancel. Rounding the slope difference first
+    # would lose the true slope of 1.
+    fitted = {(0,): -1e16, (1,): 1e16}
+    result = compare_polynomials(fitted, {(1,): 1.0}, np.array([[1.0]]))
+    assert result["function_rmse"] == 1.0
+
+
+def test_function_error_can_be_finite_when_coefficient_difference_overflows():
+    result = compare_polynomials({(1,): 1e308}, {(1,): -1e308}, np.array([[0.25]]))
+    assert result["function_rmse"] == pytest.approx(5e307)
+
+
+def test_large_terms_can_cancel_after_an_intermediate_sum_overflows():
+    fitted = {(0,): 1e308, (1,): 1e308, (2,): -1e308}
+    result = compare_polynomials(fitted, {(0,): 0.0}, np.array([[1.0]]))
+    assert result["function_rmse"] == pytest.approx(1e308)
+
+
+@pytest.mark.parametrize("fitted, true", [({}, {(0,): 1.0}), ({(0,): 1.0}, {})])
+def test_each_polynomial_must_contain_at_least_one_term(fitted, true):
+    with pytest.raises(ValueError, match="at least one term"):
+        compare_polynomials(fitted, true, np.zeros((2, 1)))
+
+
 @pytest.mark.parametrize("scale", [1e-200, 1e200])
 def test_coefficient_errors_remain_accurate_at_extreme_scales(scale):
     """Representable norms must not underflow or overflow while squaring."""

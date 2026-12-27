@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from math import fsum
 from typing import Any
 
 import numpy as np
 from sklearn.preprocessing import PolynomialFeatures
 
-from src.data_generator import PolynomialCoefficients, evaluate_polynomial
+from src.data_generator import (
+    PolynomialCoefficients,
+    evaluate_polynomial,
+    validate_coefficients,
+)
 from src.experiment.common import RegressionModel
 
 
@@ -21,6 +26,45 @@ def extract_polynomial_coefficients(
     }
     coefficients[(0,) * polynomial_features.n_features_in_] = float(model.intercept_)
     return coefficients
+
+
+def _sum_terms(values: tuple[float, ...]) -> float:
+    """Preserve small terms when large contributions cancel."""
+    try:
+        return fsum(values)
+    except OverflowError:
+        # An intermediate sum can overflow even when the residual fits.
+        scale = max(map(abs, values))
+        return fsum(value / scale for value in values) * float(scale)
+
+
+def _function_errors(
+    fitted: PolynomialCoefficients,
+    truth: PolynomialCoefficients,
+    points: np.ndarray,
+) -> np.ndarray:
+    """Accumulate residuals without rounding two separate predictions first."""
+    signed_terms = []
+    for powers, weight in fitted.items():
+        if weight and weight != truth.get(powers):
+            signed_terms.append({powers: weight})
+    for powers, weight in truth.items():
+        if weight and weight != fitted.get(powers):
+            signed_terms.append({powers: -float(weight)})
+
+    errors = np.zeros(len(points))
+    if not signed_terms:
+        return errors
+
+    # Keep at most about a million term values in memory per batch.
+    batch_size = max(1, 1_000_000 // len(signed_terms))
+    for start in range(0, len(points), batch_size):
+        batch = points[start:start + batch_size]
+        values = [evaluate_polynomial(batch, term) for term in signed_terms]
+        if any(not np.isfinite(column).all() for column in values):
+            raise ValueError("polynomial evaluation produced non-finite errors.")
+        errors[start:start + len(batch)] = [_sum_terms(row) for row in zip(*values)]
+    return errors
 
 
 def compare_polynomials(
@@ -41,11 +85,10 @@ def compare_polynomials(
     if not np.all(np.isfinite(x_evaluation)):
         raise ValueError("x_evaluation must contain only finite values.")
     for coefficients in (fitted_coefficients, true_coefficients):
-        if not all(np.isfinite(value) for value in coefficients.values()):
-            raise ValueError("coefficients must contain only finite values.")
+        n_features = validate_coefficients(coefficients)
+        if x_evaluation.shape[1] != n_features:
+            raise ValueError(f"x_evaluation must have shape (n_samples, {n_features}).")
 
-    fitted_values = evaluate_polynomial(x_evaluation, fitted_coefficients)
-    true_values = evaluate_polynomial(x_evaluation, true_coefficients)
     terms = sorted(set(fitted_coefficients) | set(true_coefficients))
     differences = {
         term: fitted_coefficients.get(term, 0.0) - true_coefficients.get(term, 0.0)
@@ -53,7 +96,7 @@ def compare_polynomials(
     }
     coefficient_error = np.array(list(differences.values()), dtype=float)
     true_vector = np.array([true_coefficients.get(term, 0.0) for term in terms])
-    output_error = fitted_values - true_values
+    output_error = _function_errors(fitted_coefficients, true_coefficients, x_evaluation)
     if not np.all(np.isfinite(output_error)):
         raise ValueError("polynomial evaluation produced non-finite errors.")
     # Hypot avoids squaring extreme coefficients before taking the square root.

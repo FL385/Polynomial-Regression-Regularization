@@ -34,7 +34,7 @@ DEFAULT_QUADRATIC_COEFFICIENTS: PolynomialCoefficients = {
 }
 
 
-def _validate_coefficients(coefficients: PolynomialCoefficients) -> int:
+def validate_coefficients(coefficients: PolynomialCoefficients) -> int:
     """Validate polynomial coefficients and return the feature count."""
     if not coefficients:
         raise ValueError("coefficients must contain at least one term.")
@@ -114,7 +114,7 @@ def parse_coefficient_input(input_text: str) -> PolynomialCoefficients:
 
         coefficients[exponents] = float(term_match.group(2))
 
-    _validate_coefficients(coefficients)
+    validate_coefficients(coefficients)
     return coefficients
 
 
@@ -141,7 +141,7 @@ def evaluate_polynomial(
     np.ndarray
         Target values without random noise.
     """
-    n_features = _validate_coefficients(coefficients)
+    n_features = validate_coefficients(coefficients)
     x_values = np.asarray(x_values, dtype=float)
 
     if x_values.ndim != 2 or x_values.shape[1] != n_features:
@@ -262,7 +262,7 @@ def generate_polynomial_data(
 
     if coefficients is None:
         coefficients = DEFAULT_QUADRATIC_COEFFICIENTS
-    n_features = _validate_coefficients(coefficients)
+    n_features = validate_coefficients(coefficients)
 
     rng = np.random.default_rng(random_state)
     x_values = rng.uniform(lower, upper, size=(n_samples, n_features))

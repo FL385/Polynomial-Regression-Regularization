@@ -384,7 +384,10 @@ zero original polynomial. Comparisons use full-precision fitted coefficients,
 including the intercept, rather than parsing rounded equation strings.
 Coefficient L2 norms use a stable calculation to avoid intermediate squaring
 overflow or underflow when coefficients have very large or small magnitudes.
-Function errors are scaled before squaring or averaging. RMSE and MAE remain
+To compute function errors, the comparison cancels identical terms and uses
+`math.fsum` to add the remaining fitted terms and subtract the true terms at
+each point. This keeps a large shared intercept from hiding small differences.
+Errors are scaled before squaring or averaging. RMSE and MAE remain
 accurate at extreme magnitudes even if MSE itself is too large or small for a
 floating-point number (reported as infinity or zero, respectively).
 
