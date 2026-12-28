@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from math import fsum
+from math import frexp, fsum, hypot, inf, isinf, ldexp
 from typing import Any
 
 import numpy as np
@@ -36,6 +36,42 @@ def _sum_terms(values: tuple[float, ...]) -> float:
         # An intermediate sum can overflow even when the residual fits.
         scale = max(map(abs, values))
         return fsum(value / scale for value in values) * float(scale)
+
+
+def _scaled_l2(values: list[float]) -> tuple[float, int]:
+    """Return a norm as a scaled length times two to an integer power."""
+    # Shift the largest nonzero magnitude into [0.5, 1) without rounding it.
+    _, exponent = frexp(max(map(abs, values)))
+    scaled = [ldexp(value, -exponent) for value in values]
+    return hypot(*scaled), exponent
+
+
+def _relative_coefficient_l2(
+    fitted: PolynomialCoefficients,
+    truth: PolynomialCoefficients,
+    differences: PolynomialCoefficients,
+) -> float | None:
+    """Divide the scaled lengths before restoring their relative scale."""
+    true_length, true_power = _scaled_l2(list(truth.values()))
+    if true_length == 0:
+        return None
+
+    errors = list(differences.values())
+    if any(isinf(error) for error in errors):
+        # Opposite signs can overflow even before computing the norm.
+        # Halve both operands first, then restore that factor of two.
+        half_errors = [
+            float(fitted.get(term, 0.0)) / 2 - float(truth.get(term, 0.0)) / 2
+            for term in differences
+        ]
+        error_length, error_power = _scaled_l2(half_errors)
+        error_power += 1
+    else:
+        error_length, error_power = _scaled_l2(errors)
+    try:
+        return ldexp(error_length / true_length, error_power - true_power)
+    except OverflowError:
+        return inf
 
 
 def _function_errors(
@@ -90,18 +126,23 @@ def compare_polynomials(
             raise ValueError(f"x_evaluation must have shape (n_samples, {n_features}).")
 
     terms = sorted(set(fitted_coefficients) | set(true_coefficients))
-    differences = {
-        term: fitted_coefficients.get(term, 0.0) - true_coefficients.get(term, 0.0)
-        for term in terms
-    }
-    coefficient_error = np.array(list(differences.values()), dtype=float)
-    true_vector = np.array([true_coefficients.get(term, 0.0) for term in terms])
+    differences = {}
+    for term in terms:
+        fitted = fitted_coefficients.get(term, 0.0)
+        truth = true_coefficients.get(term, 0.0)
+        # Use Python arithmetic for NumPy scalars, keeping integers exact.
+        if isinstance(fitted, np.generic):
+            fitted = fitted.item()
+        if isinstance(truth, np.generic):
+            truth = truth.item()
+        differences[term] = fitted - truth
+
+    relative_l2 = _relative_coefficient_l2(
+        fitted_coefficients, true_coefficients, differences,
+    )
     output_error = _function_errors(fitted_coefficients, true_coefficients, x_evaluation)
     if not np.all(np.isfinite(output_error)):
         raise ValueError("polynomial evaluation produced non-finite errors.")
-    # Hypot avoids squaring extreme coefficients before taking the square root.
-    coefficient_l2 = float(np.hypot.reduce(coefficient_error))
-    true_norm = float(np.hypot.reduce(true_vector))
     # Normalize before squaring or summing so intermediate values stay bounded.
     error_scale = float(np.max(np.abs(output_error)))
     scaled_error = output_error / error_scale if error_scale else output_error
@@ -109,8 +150,8 @@ def compare_polynomials(
     mse = (scaled_mse * error_scale) * error_scale
     return {
         "coefficient_differences": differences,
-        "coefficient_l2": coefficient_l2,
-        "relative_coefficient_l2": coefficient_l2 / true_norm if true_norm else None,
+        "coefficient_l2": hypot(*differences.values()),
+        "relative_coefficient_l2": relative_l2,
         "function_mse": mse,
         "function_rmse": float(np.sqrt(scaled_mse)) * error_scale,
         "function_mae": float(np.mean(np.abs(scaled_error))) * error_scale,

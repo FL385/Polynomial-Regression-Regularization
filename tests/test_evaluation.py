@@ -47,9 +47,58 @@ def test_small_term_survives_cancellation_of_large_terms():
     assert result["function_rmse"] == 1.0
 
 
-def test_function_error_can_be_finite_when_coefficient_difference_overflows():
-    result = compare_polynomials({(1,): 1e308}, {(1,): -1e308}, np.array([[0.25]]))
+@pytest.mark.parametrize("number", [float, np.float64])
+def test_finite_errors_when_coefficient_difference_overflows(number):
+    with np.errstate(over="raise", invalid="raise"):
+        result = compare_polynomials(
+            {(1,): number(1e308)}, {(1,): number(-1e308)}, np.array([[0.25]]),
+        )
+    assert result["coefficient_differences"][(1,)] == np.inf
+    assert result["coefficient_l2"] == np.inf
+    assert result["relative_coefficient_l2"] == pytest.approx(2.0)
     assert result["function_rmse"] == pytest.approx(5e307)
+
+
+@pytest.mark.parametrize("truth, fitted, absolute, relative", [
+    (1.6e308, 8e307, np.sqrt(2) * 8e307, 0.5),  # Only the true norm overflows.
+    (1.6e308, 0.0, np.inf, 1.0),                # Both norms overflow.
+    (8e307, -8e307, np.inf, 2.0),              # Only the error norm overflows.
+])
+def test_relative_error_survives_overflowing_norms(truth, fitted, absolute, relative):
+    with np.errstate(over="raise", invalid="raise"):
+        result = compare_polynomials(
+            {(1,): fitted, (2,): fitted}, {(1,): truth, (2,): truth}, np.zeros((1, 1)),
+        )
+    assert result["coefficient_l2"] == pytest.approx(absolute)
+    assert result["relative_coefficient_l2"] == pytest.approx(relative)
+
+
+def test_relative_error_for_subnormal_coefficients():
+    tiny = np.finfo(float).smallest_subnormal
+    result = compare_polynomials(
+        {(1,): tiny}, {(1,): tiny, (2,): tiny}, np.zeros((1, 1)),
+    )
+    assert result["relative_coefficient_l2"] == pytest.approx(1 / np.sqrt(2))
+
+
+def test_relative_error_preserves_one_ulp_difference_in_large_coefficients():
+    truth = {(1,): 1e308, (2,): 7e307}
+    fitted = {(1,): 1e308, (2,): np.nextafter(7e307, np.inf)}
+    result = compare_polynomials(fitted, truth, np.zeros((1, 1)))
+    expected = np.spacing(7e307) / np.hypot(1e308, 7e307)
+    assert result["relative_coefficient_l2"] == pytest.approx(expected, rel=1e-12, abs=0)
+
+
+def test_integer_difference_is_taken_before_rounding_to_float():
+    slope = 10**16
+    result = compare_polynomials({(1,): slope + 1}, {(1,): slope}, np.zeros((1, 1)))
+    assert result["coefficient_l2"] == 1
+    assert result["relative_coefficient_l2"] == pytest.approx(1e-16, abs=0)
+
+
+def test_relative_error_itself_can_exceed_float_range():
+    result = compare_polynomials({(1,): 1e308}, {(1,): 1e-308}, np.zeros((1, 1)))
+    assert result["relative_coefficient_l2"] == np.inf
 
 
 def test_large_terms_can_cancel_after_an_intermediate_sum_overflows():
