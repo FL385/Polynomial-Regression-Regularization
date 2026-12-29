@@ -449,6 +449,11 @@ fig = plot_best_validation_mse_by_degree(results["candidates"])
 fig.savefig("validation_mse_by_degree.png")
 ```
 
+If a nonzero validation RMSE has an MSE that rounds to zero, the degree
+plot switches every series to RMSE and labels the axis accordingly. The
+diagnostic plot also shows RMSE in its title when the selected model's MSE
+rounds to zero despite nonzero errors.
+
 ## Setup
 
 Install the project dependencies:

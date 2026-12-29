@@ -98,8 +98,15 @@ def plot_metric_comparison(metrics: dict[str, Any]) -> Any:
     return fig
 
 
+def _mse_underflowed(candidate: dict[str, Any]) -> bool:
+    """Check whether a nonzero validation error rounded to zero when squared."""
+    return candidate["validation_mse"] == 0 and candidate.get("validation_rmse", 0) > 0
+
+
 def plot_best_validation_mse_by_degree(candidates: list[dict[str, Any]]) -> Any:
     """Plot the best validation MSE at each degree for each regression type.
+
+    If any MSE underflows, show all series in RMSE to keep the units consistent.
 
     Parameters
     ----------
@@ -115,32 +122,36 @@ def plot_best_validation_mse_by_degree(candidates: list[dict[str, Any]]) -> Any:
     if not candidates:
         raise ValueError("candidates must contain at least one result.")
 
+    metric = "RMSE" if any(_mse_underflowed(c) for c in candidates) else "MSE"
     best_by_group: dict[tuple[str, int], float] = {}
     for candidate in candidates:
         regularization = str(candidate["regularization"])
         degree = int(candidate["degree"])
-        validation_mse = float(candidate["validation_mse"])
+        score = float(candidate["validation_mse"])
+        if metric == "RMSE":
+            # Older search results only recorded MSE.
+            score = float(candidate.get("validation_rmse", np.sqrt(score)))
         key = (regularization, degree)
 
-        if key not in best_by_group or validation_mse < best_by_group[key]:
-            best_by_group[key] = validation_mse
+        if key not in best_by_group or score < best_by_group[key]:
+            best_by_group[key] = score
 
     regularization_names = sorted({key[0] for key in best_by_group})
 
     fig, ax = plt.subplots()
     for regularization in regularization_names:
         points = sorted(
-            (degree, mse)
-            for (name, degree), mse in best_by_group.items()
+            (degree, score)
+            for (name, degree), score in best_by_group.items()
             if name == regularization
         )
         degrees = [point[0] for point in points]
-        mses = [point[1] for point in points]
-        ax.plot(degrees, mses, marker="o", label=regularization)
+        scores = [point[1] for point in points]
+        ax.plot(degrees, scores, marker="o", label=regularization)
 
     ax.set_xlabel("degree")
-    ax.set_ylabel("best validation MSE")
-    ax.set_title("Validation MSE by Degree")
+    ax.set_ylabel(f"best validation {metric}")
+    ax.set_title(f"Validation {metric} by Degree")
     ax.legend()
     fig.tight_layout()
 
@@ -168,10 +179,12 @@ def plot_validation_diagnostics(results: dict[str, Any]) -> plt.Figure:
     strategy = "Holdout"
     if validation["strategy"] == "kfold":
         strategy = f"{len(set(validation['fold_ids']))}-fold cross-validation"
+    score = f"MSE {best['validation_mse']:.4g}"
+    if _mse_underflowed(best):
+        score = f"RMSE {best['validation_rmse']:.4g}"
     fig, (agreement, residuals) = plt.subplots(1, 2, figsize=(9, 4.5), layout="constrained")
     fig.suptitle(
-        f"{strategy}  ·  {best['regularization']}  ·  degree {best['degree']}  ·  "
-        f"MSE {best['validation_mse']:.4g}",
+        f"{strategy}  ·  {best['regularization']}  ·  degree {best['degree']}  ·  {score}",
         weight="bold",
     )
     for ax in (agreement, residuals):
@@ -181,11 +194,12 @@ def plot_validation_diagnostics(results: dict[str, Any]) -> plt.Figure:
         ax.spines[["top", "right"]].set_visible(False)
 
     agreement.scatter(predicted, observed, color="#1963a4", alpha=0.7, s=24)
-    # Use the same range on both axes, including when all values are equal.
-    x_limits, y_limits = agreement.get_xlim(), agreement.get_ylim()
-    limits = (min(x_limits[0], y_limits[0]), max(x_limits[1], y_limits[1]))
+    # Share the data range before Matplotlib expands a constant axis.
+    limits = (min(predicted.min(), observed.min()), max(predicted.max(), observed.max()))
+    if limits[0] == limits[1]:
+        limits = agreement.get_xlim()
     agreement.plot(limits, limits, "--", color="#4b5563", lw=1.2, zorder=0)
-    agreement.set(xlim=limits, ylim=limits, title="Prediction accuracy", ylabel="Observed value")
+    agreement.set(title="Prediction accuracy", ylabel="Observed value")
 
     residuals.scatter(predicted, observed - predicted, color="#087e73", alpha=0.7, s=24)
     residuals.axhline(0, linestyle="--", color="#4b5563", lw=1.2, zorder=0)
