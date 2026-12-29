@@ -57,7 +57,7 @@ polynomial datasets.
 Random polynomial generation enumerates only terms within the total-degree
 limit, including interactions, rather than testing every combination of powers.
 This keeps low-degree experiments practical with many input features while
-preserving term order and existing seeded results.
+preserving term order and seeded coefficient values.
 Polynomial evaluation skips exactly zero coefficients before computing powers,
 so unused high-degree terms cannot introduce overflow or `NaN` into an otherwise
 finite result. Small nonzero coefficients are still evaluated.
@@ -110,6 +110,15 @@ x_values, y_values, coefficients = generate_random_polynomial_data(
     random_state=42,
 )
 ```
+
+With a fixed seed, `generate_random_polynomial_data` draws the same coefficients
+as `generate_random_coefficients`. A separate random stream supplies the features
+and noise. Changing the degree alone therefore keeps the input rows and noise
+draws fixed, which makes comparisons reproducible.
+
+Earlier versions reused the coefficient draws as feature values. To reproduce
+an older dataset, pass the original coefficients and seed directly to
+`generate_polynomial_data` with the same sample count, feature range, and noise.
 
 Use a compact coefficient input string:
 

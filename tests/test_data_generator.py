@@ -197,6 +197,33 @@ def test_generate_random_polynomial_data_returns_coefficients() -> None:
     np.testing.assert_allclose(y_values, evaluate_polynomial(x_values, coefficients))
 
 
+def test_seeded_features_do_not_repeat_the_coefficient_sequence() -> None:
+    """Use the same range for all six coefficients and six feature values."""
+    x, _, coefficients = generate_random_polynomial_data(
+        n_samples=3, n_features=2, degree=2, random_state=42,
+        feature_range=(-1, 1), coefficient_range=(-1, 1),
+    )
+    assert coefficients == generate_random_coefficients(2, 2, random_state=42)
+    assert not np.array_equal(x.ravel(), list(coefficients.values()))
+
+
+def test_seeded_random_data_repeats_with_noise_and_keeps_features_across_degrees() -> None:
+    settings = dict(n_samples=12, n_features=2, noise=0.2, random_state=42)
+    x, y, coefficients = generate_random_polynomial_data(degree=2, **settings)
+    repeat_x, repeat_y, repeat_coefficients = generate_random_polynomial_data(
+        degree=2, **settings,
+    )
+    assert repeat_coefficients == coefficients
+    np.testing.assert_array_equal(repeat_x, x)
+    np.testing.assert_array_equal(repeat_y, y)
+    noise = y - evaluate_polynomial(x, coefficients)
+    assert np.any(noise)
+
+    cubic_x, cubic_y, cubic = generate_random_polynomial_data(degree=3, **settings)
+    np.testing.assert_array_equal(cubic_x, x)
+    np.testing.assert_allclose(cubic_y - evaluate_polynomial(cubic_x, cubic), noise, atol=1e-13)
+
+
 def test_save_dataset_to_csv_writes_expected_columns(tmp_path) -> None:
     """Generated datasets should save in the CSV format experiments read."""
     x_values = np.array([[1.0, 2.0], [3.0, 4.0]])

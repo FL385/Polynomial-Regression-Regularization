@@ -226,7 +226,7 @@ def true_quadratic_function(x_values: np.ndarray) -> np.ndarray:
 def generate_polynomial_data(
     n_samples: int = 100,
     noise: float = 0.1,
-    random_state: Optional[int] = None,
+    random_state: int | np.random.SeedSequence | None = None,
     feature_range: tuple[float, float] = DEFAULT_FEATURE_RANGE,
     coefficients: PolynomialCoefficients | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -364,6 +364,9 @@ def generate_random_polynomial_data(
 ) -> tuple[np.ndarray, np.ndarray, PolynomialCoefficients]:
     """Generate a random polynomial dataset and return its coefficients.
 
+    With an integer seed, the coefficients match generate_random_coefficients.
+    A separate stream draws features and noise independently of the term count.
+
     Parameters
     ----------
     n_samples:
@@ -395,10 +398,17 @@ def generate_random_polynomial_data(
         coefficient_range=coefficient_range,
         include_bias=include_bias,
     )
+    # Integer seeds would restart the coefficient sequence. A live generator
+    # already advances between calls and can be used directly.
+    sample_seed = random_state
+    if isinstance(sample_seed, (int, np.integer)):
+        sample_seed = np.random.SeedSequence(sample_seed)
+    if isinstance(sample_seed, np.random.SeedSequence):
+        sample_seed = sample_seed.spawn(1)[0]
     x_values, y_values = generate_polynomial_data(
         n_samples=n_samples,
         noise=noise,
-        random_state=random_state,
+        random_state=sample_seed,
         feature_range=feature_range,
         coefficients=coefficients,
     )
