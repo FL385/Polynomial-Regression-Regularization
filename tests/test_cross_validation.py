@@ -50,6 +50,7 @@ def test_uneven_folds_match_independent_ridge_pipeline(tmp_path):
         fold_mse = [errors[held_out].mean() for _, held_out in folds]
         np.testing.assert_allclose(candidate["fold_mse"], fold_mse)
         assert candidate["validation_mse"] == pytest.approx(errors.mean())
+        assert candidate["validation_rmse"] == pytest.approx(np.sqrt(errors.mean()))
         if candidate["alpha"] == best["alpha"]:
             np.testing.assert_allclose(validation["predicted"], predictions)
             np.testing.assert_allclose(best["fold_mse"], fold_mse)
@@ -96,18 +97,41 @@ def test_default_holdout_preserves_seed_and_validation_rows(tmp_path):
 
 
 @pytest.mark.parametrize("cv_folds", [None, 4])
-@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e8])
+@pytest.mark.parametrize("scale", [1e-180, 1e-12, 1.0, 1e8])
 def test_rescaling_noiseless_target_preserves_quadratic(tmp_path, cv_folds, scale):
     """A small error in target units can still be a very poor linear fit."""
     path = tmp_path / "quadratic.csv"
     x = np.linspace(-1, 1, 40)
     save_dataset_to_csv(x[:, None], scale * x**2, path)
-    best = find_best_regularized_polynomial_from_csv(
+    result = find_best_regularized_polynomial_from_csv(
         path, methods=["none"], degrees=[1, 2, 3], cv_folds=cv_folds,
-    )["best"]
+    )
+    best = result["best"]
     assert best["degree"] == 2
     assert best["coefficients"][(2,)] == pytest.approx(scale, rel=1e-10, abs=0)
     assert "x1^2" in best["polynomial"]
+    # Even if every MSE rounds to zero, the poor linear fit must rank last.
+    linear = result["candidates"][-1]
+    assert linear["degree"] == 1
+    assert linear["validation_rmse"] > 0.1 * scale
+    assert best["validation_rmse"] < 1e-12 * scale
+    assert f"Validation RMSE: {best['validation_rmse']}" in summarize_results(result)
+
+
+@pytest.mark.parametrize("cubic_weight, expected_degree", [(1e-12, 2), (1e-10, 3)])
+def test_mse_underflow_preserves_the_simplicity_tie_rule(tmp_path, cubic_weight, expected_degree):
+    """Prefer the quadratic only when the cubic improvement is within tolerance."""
+    path = tmp_path / "tiny_cubic.csv"
+    x = np.linspace(-1, 1, 40)
+    save_dataset_to_csv(x[:, None], 1e-180 * (x**2 + cubic_weight * x**3), path)
+    result = find_best_regularized_polynomial_from_csv(
+        path, methods=["none"], degrees=[2, 3],
+    )
+    cubic, quadratic = result["candidates"]
+    assert cubic["degree"] == 3
+    assert cubic["validation_mse"] == quadratic["validation_mse"] == 0
+    assert cubic["validation_rmse"] < quadratic["validation_rmse"]
+    assert result["best"]["degree"] == expected_degree
 
 
 @pytest.mark.parametrize("options,match", [

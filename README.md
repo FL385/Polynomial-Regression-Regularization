@@ -255,13 +255,18 @@ and ARD do not use the same alpha parameter as Ridge/Lasso, so their result
 overflow during fitting or prediction, and non-finite validation MSE in
 `failed_candidates`. Other candidates remain eligible even if a high power
 of a feature overflows.
-Validation MSE is computed using scaled residuals so a finite result is not
-discarded due to intermediate sum-of-squares overflow.
+
+Each successful candidate reports `validation_mse` and `validation_rmse`.
+Both use scaled residuals to avoid overflow when summing squares. RMSE is
+computed directly in target units, so it can still distinguish fits when
+several MSEs round to zero.
+
 The search minimizes validation MSE and prefers a lower degree for numerical
 ties. For validation targets spanning a range $R$, the relative tolerance is
-$10^{-12}$ and the absolute tolerance is $(10^{-12}R)^2$. This keeps a change
-of units from turning distinct small errors into a tie. The default equation
-display also lowers its cutoff when all coefficients are small.
+$10^{-12}$ and the absolute tolerance is $(10^{-12}R)^2$. To check for a tie,
+the search puts both RMSEs and $10^{-12}R$ on a common scale before squaring.
+The default equation display also lowers its cutoff when all coefficients
+are small.
 All methods fit polynomial terms
 scaled to unit standard deviation using only their training rows. Coefficients
 and Bayesian covariance matrices are then restored to the original variable

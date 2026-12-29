@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from math import isclose
+from math import isclose, sqrt
 from pathlib import Path
 from typing import Any
 
@@ -152,29 +152,49 @@ def fit_polynomial_model(
     return model, polynomial_features, polynomial_feature_names
 
 
-def mean_squared_error(y_true: np.ndarray, y_predicted: np.ndarray) -> float:
-    """Calculate MSE without overflowing the intermediate sum of squares."""
+def mse_and_rmse(y_true: np.ndarray, y_predicted: np.ndarray) -> tuple[float, float]:
+    """Compute both metrics before rescaling, so RMSE survives MSE underflow."""
     errors = y_true - y_predicted
     if errors.size == 0:
-        return float("nan")
+        return float("nan"), float("nan")
     scale = float(np.max(np.abs(errors)))
     if scale == 0 or not np.isfinite(scale):
-        return scale
+        return scale, scale
     scaled_mse = float(np.mean((errors / scale) ** 2))
-    return (scaled_mse * scale) * scale
+    return (scaled_mse * scale) * scale, sqrt(scaled_mse) * scale
+
+
+def mean_squared_error(y_true: np.ndarray, y_predicted: np.ndarray) -> float:
+    """Calculate MSE without overflowing the intermediate sum of squares."""
+    return mse_and_rmse(y_true, y_predicted)[0]
 
 
 def is_better_candidate(
     candidate: dict[str, Any],
     best: dict[str, Any] | None,
     tolerance: float = 0.0,
+    *,
+    resolution: float | None = None,
 ) -> bool:
-    """Break relative MSE ties by simplicity, allowing a data-scaled noise floor."""
+    """Prefer simpler models for MSE ties.
+
+    A resolution in target units overrides the legacy squared tolerance.
+    """
     if best is None:
         return True
 
     candidate_mse = float(candidate["validation_mse"])
     best_mse = float(best["validation_mse"])
+    if "validation_rmse" in candidate and "validation_rmse" in best:
+        # Put both RMSEs and the target resolution on the same scale before
+        # squaring. This preserves the MSE tie rule even for very small errors.
+        if resolution is None:
+            resolution = sqrt(tolerance)
+        scale = max(candidate["validation_rmse"], best["validation_rmse"], resolution)
+        if scale > 0:
+            candidate_mse = (candidate["validation_rmse"] / scale) ** 2
+            best_mse = (best["validation_rmse"] / scale) ** 2
+            tolerance = (resolution / scale) ** 2
     if not isclose(candidate_mse, best_mse, rel_tol=1e-12, abs_tol=tolerance):
         return candidate_mse < best_mse
 

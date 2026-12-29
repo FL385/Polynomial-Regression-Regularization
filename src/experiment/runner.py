@@ -154,6 +154,8 @@ def summarize_results(results: dict[str, Any]) -> str:
             details.append(f"{strategy} ({count} validation rows, seed {validation['random_state']})")
             if len(folds) > 1:
                 details.append("Fold MSE: " + ", ".join(f"{mse:.6g}" for mse in folds))
+        if "validation_rmse" in best:
+            details.append(f"Validation RMSE: {best['validation_rmse']}")
         return "\n".join(
             [
                 *details,

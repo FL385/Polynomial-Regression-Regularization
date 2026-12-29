@@ -16,7 +16,7 @@ from src.experiment.common import (
     format_fitted_polynomial,
     is_better_candidate,
     load_csv_dataset,
-    mean_squared_error,
+    mse_and_rmse,
     train_validation_indices,
     validate_degree_alpha,
 )
@@ -80,15 +80,16 @@ def _score_candidate(
                 predictions[valid] = model.predict(features.transform(x[valid]))
         except (ConvergenceWarning, FloatingPointError) as error:
             return {"fold": fold, "reason": str(error)}, None
-        mse = mean_squared_error(y[valid], predictions[valid])
+        mse, rmse = mse_and_rmse(y[valid], predictions[valid])
         if not np.isfinite(mse):
             return {"fold": fold, "reason": "Non-finite MSE", "validation_mse": mse}, None
         scores.append(mse)
 
     # In K-fold validation every row is predicted once. Pool residuals so a
     # smaller last fold does not give its individual observations more weight.
-    pooled_mse = scores[0] if len(scores) == 1 else mean_squared_error(y, predictions)
-    return {"fold_mse": scores, "validation_mse": pooled_mse}, predictions
+    if len(scores) > 1:
+        mse, rmse = mse_and_rmse(y, predictions)
+    return {"fold_mse": scores, "validation_mse": mse, "validation_rmse": rmse}, predictions
 
 
 def find_best_regularized_polynomial_from_csv(
@@ -128,7 +129,6 @@ def find_best_regularized_polynomial_from_csv(
     # difference after scaling avoids overflow for large opposite endpoints.
     targets = y[rows]
     resolution = 1e-12 * float(targets.max()) - 1e-12 * float(targets.min())
-    tolerance = resolution * resolution
     best = None
     candidates = []
     failed = []
@@ -141,7 +141,7 @@ def find_best_regularized_polynomial_from_csv(
             failed.append(candidate)
             continue
         candidates.append(candidate)
-        if is_better_candidate(candidate, best, tolerance):
+        if is_better_candidate(candidate, best, resolution=resolution):
             best = candidate
             best_predictions = predictions[rows]
 
@@ -160,7 +160,7 @@ def find_best_regularized_polynomial_from_csv(
         ) from error
 
     candidates.sort(key=lambda c: (
-        c["validation_mse"], c["degree"], c["alpha"] or 0.0, c["regularization"],
+        c["validation_rmse"], c["degree"], c["alpha"] or 0.0, c["regularization"],
     ))
     return {
         "best": {
