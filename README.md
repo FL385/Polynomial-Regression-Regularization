@@ -159,6 +159,31 @@ x_values, y_values = generate_polynomial_data(
 save_dataset_to_csv(x_values, y_values, "dataset.csv")
 ```
 
+## Fitting and Predicting With Arrays
+
+Use a scikit-learn pipeline to train on a feature matrix and predict on new
+rows. This example holds out the last 20 samples for evaluation.
+
+```python
+import numpy as np
+
+from src.data_generator import generate_polynomial_data
+from src.models import create_ridge_regression, train_model
+
+x, y = generate_polynomial_data(n_samples=100, random_state=42)
+model = create_ridge_regression(degree=2, alpha=1.0)
+train_model(model, x[:80], y[:80])
+predictions = model.predict(x[80:])
+print("Test RMSE", np.sqrt(np.mean((predictions - y[80:]) ** 2)))
+```
+
+Use `create_polynomial_regression(degree=2)` for ordinary least squares or
+`create_lasso_regression(degree=2, alpha=0.01)` for L1 regularization.
+All three pipelines expand interactions and learn term scales from the
+training rows. Pass raw features in the same column order to `predict`.
+The final estimator's coefficients refer to scaled terms. The CSV experiments
+below report equations in the original feature units.
+
 ## CSV Regression Experiments
 
 Experiment helpers read generated datasets from CSV files. The expected CSV

@@ -122,6 +122,14 @@ def train_validation_split(
     )
 
 
+def polynomial_preprocessors(degree: int) -> tuple[PolynomialFeatures, StandardScaler]:
+    """Create fresh polynomial expansion and scaling steps for one fit."""
+    return (
+        PolynomialFeatures(degree=degree, include_bias=False),
+        StandardScaler(with_mean=False),
+    )
+
+
 def fit_polynomial_model(
     model: RegressionModel,
     x_values: np.ndarray,
@@ -134,12 +142,11 @@ def fit_polynomial_model(
     Scaling is learned only from the supplied training rows. No centering is
     applied, so restoring coefficients does not alter the intercept.
     """
-    polynomial_features = PolynomialFeatures(degree=degree, include_bias=False)
+    polynomial_features, scaler = polynomial_preprocessors(degree)
     x_polynomial = polynomial_features.fit_transform(x_values)
     polynomial_feature_names = polynomial_features.get_feature_names_out(
         feature_columns
     ).tolist()
-    scaler = StandardScaler(with_mean=False)
     model.fit(scaler.fit_transform(x_polynomial), y_values)
     model.coef_ = model.coef_ / scaler.scale_
     if isinstance(model, (BayesianRidge, ARDRegression)):

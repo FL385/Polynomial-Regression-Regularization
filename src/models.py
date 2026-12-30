@@ -1,77 +1,43 @@
-"""Model creation and training helpers for polynomial regression experiments."""
+"""Build and train polynomial regression pipelines on in-memory data."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from numpy.typing import ArrayLike
+from sklearn.linear_model import Lasso, LinearRegression, Ridge
+from sklearn.pipeline import Pipeline, make_pipeline
 
-def create_polynomial_regression(degree: int) -> Any:
-    """Create an unregularized polynomial regression model.
+from src.experiment.common import polynomial_preprocessors, validate_degree_alpha
 
-    Parameters
-    ----------
-    degree:
-        Polynomial degree used to transform the input feature.
 
-    Returns
-    -------
-    Any
-        A scikit-learn compatible model pipeline.
+def create_polynomial_regression(degree: int) -> Pipeline:
+    """Create an unregularized polynomial pipeline with interaction terms."""
+    validate_degree_alpha(degree, 0.0)
+    features, scaler = polynomial_preprocessors(degree)
+    return make_pipeline(features, scaler, LinearRegression())
+
+
+def create_ridge_regression(degree: int, alpha: float = 1.0) -> Pipeline:
+    """Create a polynomial pipeline with an L2 penalty on the scaled terms."""
+    validate_degree_alpha(degree, alpha)
+    features, scaler = polynomial_preprocessors(degree)
+    return make_pipeline(features, scaler, Ridge(alpha=alpha))
+
+
+def create_lasso_regression(degree: int, alpha: float = 0.01) -> Pipeline:
+    """Create a polynomial pipeline with an L1 penalty on the scaled terms."""
+    validate_degree_alpha(degree, alpha)
+    features, scaler = polynomial_preprocessors(degree)
+    return make_pipeline(features, scaler, Lasso(alpha=alpha, max_iter=50000))
+
+
+def train_model(model: Any, x_train: ArrayLike, y_train: ArrayLike) -> Any:
+    """Fit and return the model using only the supplied training rows.
+
+    Pass a two-dimensional feature matrix with one row per target. The
+    pipelines above learn term scales during fitting and reuse them when
+    predicting from new rows in the original feature units.
     """
-    raise NotImplementedError("Polynomial regression will be implemented later.")
-
-
-def create_ridge_regression(degree: int, alpha: float = 1.0) -> Any:
-    """Create a polynomial Ridge regression model.
-
-    Parameters
-    ----------
-    degree:
-        Polynomial degree used to transform the input feature.
-    alpha:
-        Regularization strength for Ridge regression.
-
-    Returns
-    -------
-    Any
-        A scikit-learn compatible model pipeline.
-    """
-    raise NotImplementedError("Ridge regression will be implemented later.")
-
-
-def create_lasso_regression(degree: int, alpha: float = 0.01) -> Any:
-    """Create a polynomial Lasso regression model.
-
-    Parameters
-    ----------
-    degree:
-        Polynomial degree used to transform the input feature.
-    alpha:
-        Regularization strength for Lasso regression.
-
-    Returns
-    -------
-    Any
-        A scikit-learn compatible model pipeline.
-    """
-    raise NotImplementedError("Lasso regression will be implemented later.")
-
-
-def train_model(model: Any, x_train: Any, y_train: Any) -> Any:
-    """Train a regression model on the provided dataset.
-
-    Parameters
-    ----------
-    model:
-        Model object with a ``fit`` method.
-    x_train:
-        Training feature values.
-    y_train:
-        Training target values.
-
-    Returns
-    -------
-    Any
-        The trained model.
-    """
-    raise NotImplementedError("Model training will be implemented later.")
+    model.fit(x_train, y_train)
+    return model
