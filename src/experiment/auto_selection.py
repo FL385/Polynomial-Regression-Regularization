@@ -80,6 +80,12 @@ def _score_candidate(
                 predictions[valid] = model.predict(features.transform(x[valid]))
         except (ConvergenceWarning, FloatingPointError) as error:
             return {"fold": fold, "reason": str(error)}, None
+        except ValueError as error:
+            # Huber reports an abnormal solver exit as a ValueError. Keep
+            # invalid data and parameter errors visible to the caller.
+            if name != "huber" or not str(error).startswith("HuberRegressor convergence failed"):
+                raise
+            return {"fold": fold, "reason": str(error)}, None
         mse, rmse = mse_and_rmse(y[valid], predictions[valid])
         if not np.isfinite(mse):
             return {"fold": fold, "reason": "Non-finite MSE", "validation_mse": mse}, None

@@ -285,10 +285,10 @@ methods. Parameter grids are defined in `src/experiment/methods.py`:
 
 `best["parameters"]` contains the selected method's parameters. Bayesian Ridge
 and ARD do not use the same alpha parameter as Ridge/Lasso, so their result
-`alpha` is `None`. Automatic selection records convergence warnings, floating-point
-overflow during fitting or prediction, and non-finite validation MSE in
-`failed_candidates`. Other candidates remain eligible even if a high power
-of a feature overflows.
+`alpha` is `None`. Automatic selection records convergence warnings, Huber
+solver convergence failures, floating-point overflow during fitting or prediction,
+and non-finite validation MSE in `failed_candidates`. Other candidates remain
+eligible. Invalid model parameters still raise an error.
 
 Each successful candidate reports `validation_mse` and `validation_rmse`.
 Both use scaled residuals to avoid overflow when summing squares. RMSE is

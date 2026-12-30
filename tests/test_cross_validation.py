@@ -11,7 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
 from src.data_generator import evaluate_polynomial, save_dataset_to_csv
-from src.experiment.methods import FITTERS
+from src.experiment.methods import FITTERS, PARAMETER_GRIDS
 from src.experiments import (
     find_best_regularized_polynomial_from_csv, run_experiment, summarize_results,
 )
@@ -177,6 +177,36 @@ def test_one_failed_fold_excludes_entire_candidate(tmp_path, monkeypatch):
     assert failure["degree"] == 2
     assert failure["fold"] == 2
     assert "did not converge" in failure["reason"]
+
+
+def test_huber_solver_failure_keeps_other_candidates_eligible(tmp_path, monkeypatch):
+    path = tmp_path / "constant.csv"
+    path.write_text("x,y\n0,1e10\n1,1e10\n2,1e10\n", encoding="utf-8")
+    reason = "HuberRegressor convergence failed: l-BFGS-b solver terminated with ABNORMAL"
+
+    # Reproduce the solver's exception independently of the installed SciPy version.
+    def fail_huber(*args, **kwargs):
+        raise ValueError(reason)
+
+    monkeypatch.setitem(FITTERS, "huber", fail_huber)
+    monkeypatch.setitem(PARAMETER_GRIDS, "huber", {"alpha": [0.01], "epsilon": [2.0]})
+    result = find_best_regularized_polynomial_from_csv(
+        path, methods=["huber", "none"], degrees=[2],
+    )
+    assert result["best"]["regularization"] == "none"
+    assert result["best"]["validation_mse"] == 0
+    failure, = result["failed_candidates"]
+    assert failure["parameters"] == {"alpha": 0.01, "epsilon": 2.0}
+    assert failure["fold"] == 1
+    assert failure["reason"] == reason
+
+
+def test_invalid_huber_parameters_still_raise(tmp_path, monkeypatch):
+    path = tmp_path / "invalid.csv"
+    path.write_text("x,y\n0,1\n1,2\n2,3\n", encoding="utf-8")
+    monkeypatch.setitem(PARAMETER_GRIDS, "huber", {"epsilon": [0.5]})
+    with pytest.raises(ValueError, match="epsilon"):
+        find_best_regularized_polynomial_from_csv(path, methods=["none", "huber"], degrees=[1])
 
 
 def test_nonconverged_refit_cannot_be_reported_as_final_model(tmp_path, monkeypatch):
